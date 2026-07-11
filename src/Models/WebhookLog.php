@@ -63,4 +63,20 @@ class WebhookLog extends Model
     {
         return $this->belongsTo(WebhookEndpoint::class);
     }
+
+    /**
+     * Resolve the owning tenant/vendor for this log row.
+     *
+     * The tenant model is host-application-defined (configured via
+     * webhooks.tenant_model) and referenced only by the FK column named in
+     * webhooks.tenant_foreign_key (default: tenant_id) — there is no
+     * hardcoded tenant model shipped with this package.
+     */
+    public function tenant(): BelongsTo
+    {
+        $tenantModel = (string) config('webhooks.tenant_model');
+        $tenantKey = (string) config('webhooks.tenant_foreign_key', 'tenant_id');
+
+        return $this->belongsTo($tenantModel, $tenantKey);
+    }
 }

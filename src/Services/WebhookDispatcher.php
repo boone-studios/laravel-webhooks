@@ -6,6 +6,7 @@ use BooneStudios\Webhooks\Contracts\WebhookEventCatalog;
 use BooneStudios\Webhooks\Jobs\SendWebhookNotification;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class WebhookDispatcher
 {
@@ -20,10 +21,18 @@ class WebhookDispatcher
         $signatureHeader = (string) config('webhooks.signature_header', 'X-Webhook-Signature');
         $jobClass = (string) config('webhooks.job', SendWebhookNotification::class);
 
-        $endpoints = $endpointModel::query()
+        $query = $endpointModel::query()
             ->where($tenantKey, $tenant->getKey())
-            ->enabled()
-            ->get()
+            ->enabled();
+
+        // Push the event-subscription filter into SQL when the underlying
+        // column is a JSON array (the shipped `events` column), so we don't
+        // load every enabled endpoint into memory just to filter in PHP.
+        if (Schema::hasColumn((new $endpointModel)->getTable(), 'events')) {
+            $query->whereJsonContains('events', $event);
+        }
+
+        $endpoints = $query->get()
             ->filter(fn (Model $endpoint) => method_exists($endpoint, 'subscribesTo') && $endpoint->subscribesTo($event));
 
         if ($endpoints->isEmpty()) {
@@ -35,8 +44,14 @@ class WebhookDispatcher
             return;
         }
 
+        // Serialize the payload exactly once — this same JSON string is used
+        // both to compute the HMAC signature and, in the job, as the literal
+        // request body, so the signed bytes and transmitted bytes can never
+        // drift apart.
+        $rawPayload = json_encode($payload);
+
         foreach ($endpoints as $endpoint) {
-            $signature = hash_hmac('sha256', json_encode($payload), $endpoint->secret);
+            $signature = hash_hmac('sha256', $rawPayload, $endpoint->secret);
 
             $jobClass::dispatch(
                 $endpoint->url,
@@ -44,6 +59,7 @@ class WebhookDispatcher
                 [$signatureHeader => $signature],
                 $tenant,
                 $endpoint,
+                rawPayload: $rawPayload,
             );
         }
     }

@@ -25,10 +25,14 @@ class ReplayWebhook
             throw new RuntimeException('Endpoint or webhook secret missing.');
         }
 
-        $log->increment('retry_count');
-        $log->update(['retried_at' => now()]);
-        $log->refresh();
-
+        // retry_count is a single counter shared with SendWebhookNotification
+        // (see that job's handle()): automatic queue retries and manual
+        // replays both increment the same column via the job, so
+        // config('webhooks.max_retries') caps the total number of attempts
+        // across both paths. Refuse *before* dispatching so a log already at
+        // the limit (e.g. from automatic failures) can't be replayed
+        // further. The actual increment happens once, in the job itself,
+        // when the replay attempt is actually executed.
         if ($log->retry_count >= $maxRetries) {
             $log->update(['status' => 'permanent_failure']);
 
@@ -41,7 +45,12 @@ class ReplayWebhook
             throw new RuntimeException('Webhook exceeded retry limit.');
         }
 
-        $signature = hash_hmac('sha256', json_encode($log->payload), $secret);
+        // Reuse the exact bytes that were originally signed/sent (see
+        // WebhookDispatcher::dispatch() and SendWebhookNotification), rather
+        // than re-serializing the cast payload array, so the replayed
+        // signature always matches what was canonically stored.
+        $rawPayload = $log->payload_raw ?? json_encode($log->payload);
+        $signature = hash_hmac('sha256', $rawPayload, $secret);
         $jobClass = (string) config('webhooks.job', SendWebhookNotification::class);
 
         $jobClass::dispatch(
@@ -50,25 +59,31 @@ class ReplayWebhook
             [$signatureHeader => $signature],
             $tenant,
             $endpoint,
+            rawPayload: $rawPayload,
+            logId: (string) $log->getKey(),
         );
     }
 
     protected function resolveTenant(Model $log, string $tenantKey): ?Model
     {
-        if (method_exists($log, 'tenant') && $log->relationLoaded('tenant')) {
-            return $log->getRelation('tenant');
+        // WebhookLog::tenant() resolves the owning tenant/vendor via the
+        // configured tenant_model + tenant_foreign_key (see WebhookLog and
+        // config/webhooks.php). Fall back to a `vendor` relation if the host
+        // app defines one under that name instead.
+        if (method_exists($log, 'tenant')) {
+            $log->loadMissing('tenant');
+
+            $tenant = $log->getRelation('tenant');
+
+            if ($tenant) {
+                return $tenant;
+            }
         }
 
         if (method_exists($log, 'vendor')) {
             $log->loadMissing('vendor');
 
             return $log->getRelation('vendor');
-        }
-
-        if (method_exists($log, 'tenant')) {
-            $log->loadMissing('tenant');
-
-            return $log->getRelation('tenant');
         }
 
         return null;
