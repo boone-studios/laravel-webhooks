@@ -1,0 +1,48 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('webhook_endpoints', function (Blueprint $table) {
+            $table->ulid('id')->primary();
+            $table->string('tenant_id');
+            $table->string('name')->nullable();
+            $table->string('url');
+            $table->string('secret');
+            $table->json('events');
+            $table->boolean('is_enabled')->default(true);
+            $table->timestamps();
+
+            $table->index('tenant_id');
+        });
+
+        Schema::create('webhook_logs', function (Blueprint $table) {
+            $table->ulid('id')->primary();
+            $table->string('tenant_id');
+            $table->foreignUlid('webhook_endpoint_id')->nullable()->constrained('webhook_endpoints')->nullOnDelete();
+            $table->string('event');
+            $table->json('payload');
+            $table->string('url');
+            $table->string('status')->nullable();
+            $table->integer('http_code')->nullable();
+            $table->text('response')->nullable();
+            $table->unsignedSmallInteger('retry_count')->default(0);
+            $table->timestamp('delivered_at')->nullable();
+            $table->timestamp('retried_at')->nullable();
+            $table->timestamps();
+
+            $table->index(['tenant_id', 'created_at']);
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('webhook_logs');
+        Schema::dropIfExists('webhook_endpoints');
+    }
+};
