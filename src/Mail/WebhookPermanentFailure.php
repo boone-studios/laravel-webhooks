@@ -14,15 +14,18 @@ class WebhookPermanentFailure extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
 
+    /**
+     * Create a new mailable instance for a permanently failed webhook delivery.
+     *
+     * @param  \Illuminate\Database\Eloquent\Model  $log  The WebhookLog row that has exhausted its retries.
+     */
     public function __construct(public Model $log) {}
 
-    public function envelope(): Envelope
-    {
-        return new Envelope(
-            subject: 'Webhook Delivery Failed Permanently',
-        );
-    }
-
+    /**
+     * Build the message content definition.
+     *
+     * @return \Illuminate\Mail\Mailables\Content
+     */
     public function content(): Content
     {
         return new Content(
@@ -30,6 +33,18 @@ class WebhookPermanentFailure extends Mailable implements ShouldQueue
             with: [
                 'log' => $this->log,
             ],
+        );
+    }
+
+    /**
+     * Build the message envelope.
+     *
+     * @return \Illuminate\Mail\Mailables\Envelope
+     */
+    public function envelope(): Envelope
+    {
+        return new Envelope(
+            subject: 'Webhook Delivery Failed Permanently',
         );
     }
 }

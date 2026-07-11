@@ -10,6 +10,14 @@ use Illuminate\Support\Facades\Schema;
 
 class WebhookDispatcher
 {
+    /**
+     * Dispatch delivery jobs for an event to every subscribed, enabled endpoint.
+     *
+     * @param  \Illuminate\Database\Eloquent\Model  $tenant  The tenant/vendor the event belongs to.
+     * @param  string  $event  The event name being dispatched.
+     * @param  array  $payload  The payload to deliver.
+     * @return void
+     */
     public function dispatch(Model $tenant, string $event, array $payload): void
     {
         if (! $this->eventIsImplemented($event)) {
@@ -25,9 +33,7 @@ class WebhookDispatcher
             ->where($tenantKey, $tenant->getKey())
             ->enabled();
 
-        // Push the event-subscription filter into SQL when the underlying
-        // column is a JSON array (the shipped `events` column), so we don't
-        // load every enabled endpoint into memory just to filter in PHP.
+        // Filter in SQL when possible instead of loading every endpoint
         if (Schema::hasColumn((new $endpointModel)->getTable(), 'events')) {
             $query->whereJsonContains('events', $event);
         }
@@ -44,10 +50,7 @@ class WebhookDispatcher
             return;
         }
 
-        // Serialize the payload exactly once — this same JSON string is used
-        // both to compute the HMAC signature and, in the job, as the literal
-        // request body, so the signed bytes and transmitted bytes can never
-        // drift apart.
+        // Serialize once so the signature and request body always match
         $rawPayload = json_encode($payload);
 
         foreach ($endpoints as $endpoint) {
@@ -64,6 +67,12 @@ class WebhookDispatcher
         }
     }
 
+    /**
+     * Determine whether the host application has implemented the given event.
+     *
+     * @param  string  $event  The event name to check.
+     * @return bool
+     */
     protected function eventIsImplemented(string $event): bool
     {
         $catalog = config('webhooks.event_catalog');

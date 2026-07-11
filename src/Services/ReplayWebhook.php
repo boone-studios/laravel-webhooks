@@ -9,6 +9,12 @@ use RuntimeException;
 
 class ReplayWebhook
 {
+    /**
+     * Re-dispatch delivery of a previously logged webhook.
+     *
+     * @param  \Illuminate\Database\Eloquent\Model  $log  The WebhookLog row to replay.
+     * @return void
+     */
     public function replay(Model $log): void
     {
         $maxRetries = (int) config('webhooks.max_retries', 3);
@@ -25,14 +31,8 @@ class ReplayWebhook
             throw new RuntimeException('Endpoint or webhook secret missing.');
         }
 
-        // retry_count is a single counter shared with SendWebhookNotification
-        // (see that job's handle()): automatic queue retries and manual
-        // replays both increment the same column via the job, so
-        // config('webhooks.max_retries') caps the total number of attempts
-        // across both paths. Refuse *before* dispatching so a log already at
-        // the limit (e.g. from automatic failures) can't be replayed
-        // further. The actual increment happens once, in the job itself,
-        // when the replay attempt is actually executed.
+        // retry_count is shared with the job's automatic retries
+        // Refuse here before a replay can push an already-exhausted log further
         if ($log->retry_count >= $maxRetries) {
             $log->update(['status' => 'permanent_failure']);
 
@@ -45,10 +45,7 @@ class ReplayWebhook
             throw new RuntimeException('Webhook exceeded retry limit.');
         }
 
-        // Reuse the exact bytes that were originally signed/sent (see
-        // WebhookDispatcher::dispatch() and SendWebhookNotification), rather
-        // than re-serializing the cast payload array, so the replayed
-        // signature always matches what was canonically stored.
+        // Reuse the original bytes so the replayed signature always matches
         $rawPayload = $log->payload_raw ?? json_encode($log->payload);
         $signature = hash_hmac('sha256', $rawPayload, $secret);
         $jobClass = (string) config('webhooks.job', SendWebhookNotification::class);
@@ -64,12 +61,20 @@ class ReplayWebhook
         );
     }
 
+    /**
+     * Resolve the owning tenant/vendor model for the given log row.
+     *
+     * WebhookLog::tenant() resolves the owning tenant/vendor via the
+     * configured tenant_model + tenant_foreign_key (see WebhookLog and
+     * config/webhooks.php). Fall back to a `vendor` relation if the host app
+     * defines one under that name instead.
+     *
+     * @param  \Illuminate\Database\Eloquent\Model  $log  The WebhookLog row to resolve a tenant for.
+     * @param  string  $tenantKey  The FK column name used to associate the tenant.
+     * @return \Illuminate\Database\Eloquent\Model|null
+     */
     protected function resolveTenant(Model $log, string $tenantKey): ?Model
     {
-        // WebhookLog::tenant() resolves the owning tenant/vendor via the
-        // configured tenant_model + tenant_foreign_key (see WebhookLog and
-        // config/webhooks.php). Fall back to a `vendor` relation if the host
-        // app defines one under that name instead.
         if (method_exists($log, 'tenant')) {
             $log->loadMissing('tenant');
 

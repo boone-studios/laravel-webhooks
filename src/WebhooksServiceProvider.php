@@ -6,6 +6,11 @@ use Illuminate\Support\ServiceProvider;
 
 class WebhooksServiceProvider extends ServiceProvider
 {
+    /**
+     * Register the package's config and services into the container.
+     *
+     * @return void
+     */
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/webhooks.php', 'webhooks');
@@ -14,6 +19,11 @@ class WebhooksServiceProvider extends ServiceProvider
         $this->app->singleton(Services\ReplayWebhook::class);
     }
 
+    /**
+     * Bootstrap the package's views and publishable assets.
+     *
+     * @return void
+     */
     public function boot(): void
     {
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'webhooks');
